@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentIslandCompanionChatRead, AgentIslandCompanionChatsInput } from '../../shared/agentIsland';
 import type { DataOwnerPushStamp } from '../../shared/dataOwnerPush';
@@ -612,5 +612,29 @@ it.each([
   view.rerender(<AppBadgeAttentionSync />);
   expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({
     count: 0, windowsHasNewAttention: false,
+  }));
+});
+
+it('retries a failed Windows badge publication after a render with no badge change', async () => {
+  vi.stubGlobal('electronAPI', { platform: 'win32', notificationSetAppAttentionCount: state.publish });
+  state.sessions = [{ id: 'a', status: 'active' }];
+  state.attention = new Map();
+  const view = render(<AppBadgeAttentionSync />);
+  state.publish.mockClear();
+  let reject!: (error: Error) => void;
+  state.publish.mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; }));
+
+  state.attention = new Map([['a', 'done']]);
+  view.rerender(<AppBadgeAttentionSync />);
+  state.attention = new Map(state.attention);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenCalledTimes(1);
+
+  await act(async () => reject(new Error('temporary IPC failure')));
+  state.attention = new Map(state.attention);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenCalledTimes(2);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    count: 1, windowsHasNewAttention: true,
   }));
 });

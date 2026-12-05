@@ -103,10 +103,17 @@ export function isSessionHiddenSync(sessionId: string): boolean {
 
 /** 同步判断：当前账号下该任务是否开了「消息免打扰」。未加载时触发加载并按未静音处理。 */
 export function isSessionNotificationsMutedSync(sessionId: string): boolean {
+  return getSessionNotificationMuteStateSync(sessionId) === true;
+}
+
+/** undefined means the current account has not loaded this session's mute state yet. */
+export function getSessionNotificationMuteStateSync(sessionId: string): boolean | undefined {
   const client = currentClient();
-  if (!client) return false;
+  if (!client) return undefined;
   if (owner !== client || !loaded) void ensureSessionFlagRegistryLoaded();
-  return owner === client && mutedIds.has(sessionId);
+  if (owner !== client) return undefined;
+  const muted = mutedIds.has(sessionId);
+  return loaded || muted || touchedMutedDuringLoad.has(sessionId) ? muted : undefined;
 }
 
 /** 宿主写入 hidden_at 后同步登记（hidden=true 隐藏，false 恢复可见）。 */

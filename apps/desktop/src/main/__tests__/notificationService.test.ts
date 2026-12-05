@@ -836,7 +836,9 @@ describe('notificationService — channels 分发', () => {
     await invokeHandler({ sessionId: 's1', title: 'Hello', kind: 'done' });
 
     expect(notificationCtor).toHaveBeenCalledTimes(1);
-    expect(markSessionNeedsAttention).toHaveBeenCalledWith('s1');
+    expect(markSessionNeedsAttention).toHaveBeenCalledWith(
+      ...(process.platform === 'win32' ? ['s1', 'done'] : ['s1']),
+    );
     expect(feishuIm.sendMarkdownText).not.toHaveBeenCalled();
     expect(sendMobileSessionNotify).not.toHaveBeenCalled();
   });

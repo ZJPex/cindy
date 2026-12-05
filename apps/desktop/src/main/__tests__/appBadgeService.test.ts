@@ -23,8 +23,11 @@ const createWindowsBadgeIcon = vi.fn((count: number) => (count > 0 ? overlayIcon
 let badgeDescription = 'Tasks needing attention: {{count}}';
 let owner = { dataOwnerId: 'owner-a' as string | null, generation: 1 };
 vi.mock('../appSessionState', () => ({ getActiveAppSession: () => owner }));
+const getSessionNotificationMuteStateSync = vi.fn<(sessionId: string) => boolean | undefined>();
+const ensureSessionFlagRegistryLoaded = vi.fn<() => Promise<void>>();
 vi.mock('../localDb/sessionFlagRegistry', () => ({
-  isSessionNotificationsMutedSync: (sessionId: string) => sessionId === 'muted',
+  getSessionNotificationMuteStateSync,
+  ensureSessionFlagRegistryLoaded,
 }));
 
 function publish(
@@ -116,6 +119,8 @@ beforeEach(() => {
   owner = { dataOwnerId: 'owner-a', generation: 1 };
   createWindowsBadgeIcon.mockClear();
   assertTrustedAppRendererEvent.mockReset();
+  getSessionNotificationMuteStateSync.mockReset().mockImplementation((id) => id === 'muted');
+  ensureSessionFlagRegistryLoaded.mockReset().mockResolvedValue(undefined);
   setBadgeCount.mockReset();
   dockSetBadge.mockReset();
   flashFrame.mockReset();
@@ -399,6 +404,51 @@ describe('appBadgeService', () => {
     expect(flashFrame).toHaveBeenCalledExactlyOnceWith(true);
     expect(createWindowsBadgeIcon).toHaveBeenLastCalledWith(1);
   });
+
+  it('rejects untrusted or invalid attention marks without flashing the taskbar', async () => {
+    const service = await freshService('win32');
+    const mark = registeredHandlers.get('notification:mark-session-attention')!;
+    const event = { sender: mainWebContents };
+    assertTrustedAppRendererEvent.mockImplementationOnce(() => { throw new Error('untrusted frame'); });
+    await expect(mark(event, 'muted', 'done')).rejects.toThrow('untrusted frame');
+    await expect(mark(event, '', 'done')).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(mark(event, 'x'.repeat(513), 'done')).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(mark(event, 'muted', 'error')).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(service.getAttentionCount()).toBe(0);
+    expect(flashFrame).not.toHaveBeenCalledWith(true);
+  });
+
+  it.each(['muted', 'unmuted', 'read', 'owner changed', 'actionable'] as const)(
+    'keeps cold completion fallback quiet until its mute state is known (%s)',
+    async (outcome) => {
+      const service = await freshService('win32');
+      const mark = registeredHandlers.get('notification:mark-session-attention')!;
+      let finishLoad!: () => void;
+      const loaded = new Promise<void>((resolve) => { finishLoad = resolve; });
+      ensureSessionFlagRegistryLoaded.mockReturnValue(loaded);
+      getSessionNotificationMuteStateSync.mockReturnValue(undefined);
+
+      await mark({}, 'cold-task', 'done');
+      expect(service.hasSessionAttention('cold-task')).toBe(true);
+      expect(service.getAttentionCount()).toBe(0);
+      expect(flashFrame).not.toHaveBeenCalledWith(true);
+
+      if (outcome === 'read') service.clearSessionAttention('cold-task');
+      if (outcome === 'owner changed') owner = { dataOwnerId: 'owner-b', generation: 2 };
+      if (outcome === 'actionable') {
+        await mark({}, 'cold-task');
+        expect(service.getAttentionCount()).toBe(1);
+        expect(flashFrame).toHaveBeenCalledExactlyOnceWith(true);
+      }
+      getSessionNotificationMuteStateSync.mockReturnValue(outcome === 'muted');
+      finishLoad();
+      await loaded;
+
+      const shouldAlert = outcome === 'unmuted' || outcome === 'actionable';
+      expect(service.getAttentionCount()).toBe(shouldAlert ? 1 : 0);
+      expect(flashFrame.mock.calls.filter(([value]) => value === true)).toHaveLength(shouldAlert ? 1 : 0);
+    },
+  );
 
   it('Windows flashes taskbar while sessions need attention and stops after clear', async () => {
     const service = await freshService('win32');

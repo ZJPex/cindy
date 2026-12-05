@@ -480,7 +480,7 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     // → 正常发系统通知。
     vi.useFakeTimers();
     const onSessionDone = vi.fn();
-    renderHook(() => useSessionRunningStatus(undefined, { onSessionDone }));
+    renderHook(() => useSessionRunningStatus('other-session', { onSessionDone }));
 
     await emitSnapshot(new Map([['session-1', status(true)]]));
     await emitSnapshot(new Map([['session-1', status(false)]]));
@@ -488,6 +488,7 @@ describe('useSessionRunningStatus silenced completion handling', () => {
       await vi.advanceTimersByTimeAsync(500);
     });
 
+    expect(addSessionAttention).toHaveBeenCalledWith('session-1', 'done');
     expect(onSessionDone).toHaveBeenCalledWith('session-1');
     vi.useRealTimers();
   });

@@ -11,7 +11,10 @@ import { setWindowsTaskbarBadge } from './windowsTaskbarBadge';
 import { t } from './i18n.desktop';
 import { throwIpcError } from './utils/ipcValidate';
 import { getActiveAppSession } from './appSessionState';
-import { isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
+import {
+  ensureSessionFlagRegistryLoaded,
+  getSessionNotificationMuteStateSync,
+} from './localDb/sessionFlagRegistry';
 import { isDataOwnerPushStamp } from '../shared/dataOwnerPush';
 
 const log = createLogger('appBadgeService');
@@ -21,6 +24,7 @@ const MAX_SESSION_ID_LENGTH = 512;
 const MAX_RETAINED_SESSION_IDS = 100_000;
 const attentionSessionIds = new Set<string>();
 const windowsBadgeSuppressedSessionIds = new Set<string>();
+const pendingWindowsCompletions = new Map<string, symbol>();
 // 侧栏就绪后目录内任务按当前状态计数；目录外的 id 既不在界面上出现，也没有
 // 「读到 / 删除」这类清除入口，计入只会让角标停在用户点不掉的数字上，因此只在
 // 首份投影前用事件集合兜底，避免 renderer 尚未挂载时漏掉后台提醒。事件集合本身
@@ -108,11 +112,13 @@ export function initAppBadgeService(deps: AppBadgeServiceDeps): void {
     'notification:mark-session-attention',
     async (event, sessionId: unknown, kind: unknown): Promise<void> => {
       assertTrustedAppRendererEvent(event);
-      if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-      if (kind !== undefined && kind !== 'done') return;
-      const suppressWindowsBadge = process.platform === 'win32' && kind === 'done'
-        && isSessionNotificationsMutedSync(sessionId);
-      markSessionNeedsAttention(sessionId, { suppressWindowsBadge });
+      if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > MAX_SESSION_ID_LENGTH) {
+        throwIpcError('INVALID_PARAMS', 'Attention mark requires a valid session ID');
+      }
+      if (kind !== undefined && kind !== 'done') {
+        throwIpcError('INVALID_PARAMS', 'Attention mark has an invalid completion kind');
+      }
+      markSessionNeedsAttention(sessionId, kind);
     },
   );
   ipcMain.handle(
@@ -125,13 +131,44 @@ export function initAppBadgeService(deps: AppBadgeServiceDeps): void {
   applyBadge();
 }
 
-export function markSessionNeedsAttention(
-  sessionId: string,
-  options?: { suppressWindowsBadge: boolean },
-): void {
-  if (!sessionId || getActiveAppSession().dataOwnerId === null) return;
+export function markSessionNeedsAttention(sessionId: string, kind?: 'done'): void {
+  const { dataOwnerId, generation } = getActiveAppSession();
+  if (!sessionId || dataOwnerId === null) return;
+
+  if (process.platform === 'win32' && kind === 'done') {
+    const muted = getSessionNotificationMuteStateSync(sessionId);
+    if (muted === undefined) {
+      // Retain in-app attention while the account's mute flags load. The
+      // authoritative renderer projection can still publish in the meantime.
+      markAttention(sessionId, true);
+      if (pendingWindowsCompletions.has(sessionId)) return;
+      const pending = Symbol();
+      pendingWindowsCompletions.set(sessionId, pending);
+      void ensureSessionFlagRegistryLoaded().then(() => {
+        if (pendingWindowsCompletions.get(sessionId) !== pending) return;
+        pendingWindowsCompletions.delete(sessionId);
+        const current = getActiveAppSession();
+        if (current.dataOwnerId !== dataOwnerId || current.generation !== generation) return;
+        if (getSessionNotificationMuteStateSync(sessionId) === false) markAttention(sessionId, false);
+      }).catch((error) => {
+        if (pendingWindowsCompletions.get(sessionId) === pending) {
+          pendingWindowsCompletions.delete(sessionId);
+        }
+        log.warn('Failed to resolve taskbar completion mute state', error);
+      });
+      return;
+    }
+    pendingWindowsCompletions.delete(sessionId);
+    markAttention(sessionId, muted);
+    return;
+  }
+
+  pendingWindowsCompletions.delete(sessionId);
+  markAttention(sessionId, false);
+}
+
+function markAttention(sessionId: string, suppressWindowsBadge: boolean): void {
   const isNew = !attentionSessionIds.has(sessionId);
-  const suppressWindowsBadge = process.platform === 'win32' && options?.suppressWindowsBadge === true;
   attentionSessionIds.add(sessionId);
   if (isNew && suppressWindowsBadge) windowsBadgeSuppressedSessionIds.add(sessionId);
   const restored = !suppressWindowsBadge && windowsBadgeSuppressedSessionIds.delete(sessionId);
@@ -149,6 +186,7 @@ export function clearSessionAttention(
   intent: SessionAttentionClearIntent = 'passive',
 ): void {
   if (!sessionId) return;
+  pendingWindowsCompletions.delete(sessionId);
   const hadAppBadgeAttention = attentionSessionIds.delete(sessionId);
   const wasSuppressed = windowsBadgeSuppressedSessionIds.delete(sessionId);
   if (
@@ -180,6 +218,7 @@ function broadcastSessionAttentionCleared(
 export function clearAllSessionAttention(): void {
   attentionSessionIds.clear();
   windowsBadgeSuppressedSessionIds.clear();
+  pendingWindowsCompletions.clear();
   // 回到「尚无投影」状态：新 owner / 退出后 renderer 还没推快照，这段窗口里
   // 逐任务通知必须还能自己撑起角标（写成 0 会让 mark 永远算成空投影）。
   projectedAttentionCount = null;

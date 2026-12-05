@@ -75,6 +75,8 @@ export function AppBadgeAttentionSync() {
     unreadLocalBots: number;
     windowsTaskAttention: ReadonlyMap<string, WindowsTaskbarAttention>;
   } | null>(null);
+  // Renders that only update observed state must not replace an in-flight send.
+  const activeBadgePublication = useRef<object | null>(null);
   const { sessions, isLoading, error } = useCCSessions({ includeArchived: 'active' });
   // all 桶保留已归档目录 ID 用于通知去重；不能让它的历史上限挤掉 active 桶。
   const history = useCCSessions({ includeArchived: 'all' });
@@ -160,6 +162,7 @@ export function AppBadgeAttentionSync() {
     };
     previousBadge.current = next;
     if (previous?.count === badgeCount && previous.sessionIds === catalogSessionIds && !windowsHasNewAttention) return;
+    activeBadgePublication.current = next;
     void window.electronAPI
       .notificationSetAppAttentionCount({
         count: badgeCount,
@@ -169,7 +172,10 @@ export function AppBadgeAttentionSync() {
         ...(windowsHasNewAttention !== undefined ? { windowsHasNewAttention } : {}),
       })
       .catch((err: unknown) => {
-        if (previousBadge.current === next) previousBadge.current = previous;
+        if (activeBadgePublication.current === next && previousBadge.current?.owner === owner) {
+          activeBadgePublication.current = null;
+          previousBadge.current = previous;
+        }
         log.warn('failed to update app attention count', err);
       });
     // 卸载/切路由不是已读，不清图标；下次挂载会重新提交完整投影。

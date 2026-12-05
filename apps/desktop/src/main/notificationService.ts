@@ -672,8 +672,8 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       const wantFeishu = channels?.feishu === true;
       const isMuted = markAttention && isSessionNotificationsMutedSync(sessionId);
       if (markAttention) {
-        if (kind === 'done' && isMuted && process.platform === 'win32') {
-          markSessionNeedsAttention(sessionId, { suppressWindowsBadge: true });
+        if (kind === 'done' && process.platform === 'win32') {
+          markSessionNeedsAttention(sessionId, 'done');
         } else {
           markSessionNeedsAttention(sessionId);
         }
