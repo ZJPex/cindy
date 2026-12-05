@@ -214,7 +214,11 @@ function deliverSessionEventNotification(
   // A handoff can finish after the user has opened Cindy or changed preferences.
   if (typeof document !== 'undefined' && document.hasFocus()) return;
 
-  if (!remoteDevice) void window.electronAPI.notificationMarkSessionAttention(sessionId);
+  // Main needs the event kind to keep a muted Windows completion out of the
+  // taskbar fallback while retaining its in-app attention.
+  if (!remoteDevice && (kind !== 'done' || window.electronAPI.platform !== 'win32')) {
+    void window.electronAPI.notificationMarkSessionAttention(sessionId);
+  }
   void window.electronAPI.notificationShowSessionEvent({
     sessionId,
     title,

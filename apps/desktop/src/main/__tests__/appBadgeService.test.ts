@@ -23,6 +23,9 @@ const createWindowsBadgeIcon = vi.fn((count: number) => (count > 0 ? overlayIcon
 let badgeDescription = 'Tasks needing attention: {{count}}';
 let owner = { dataOwnerId: 'owner-a' as string | null, generation: 1 };
 vi.mock('../appSessionState', () => ({ getActiveAppSession: () => owner }));
+vi.mock('../localDb/sessionFlagRegistry', () => ({
+  isSessionNotificationsMutedSync: (sessionId: string) => sessionId === 'muted',
+}));
 
 function publish(
   event: unknown,
@@ -369,6 +372,19 @@ describe('appBadgeService', () => {
     expect(onSessionAttentionCleared).toHaveBeenCalledTimes(1);
     // 未声明 intent 的清除按 passive 桥接(fail-safe):被动信号不允许吞未读报错。
     expect(onSessionAttentionCleared).toHaveBeenCalledWith('s1', 'passive');
+  });
+
+  it('retains muted completion attention without changing the Windows fallback badge', async () => {
+    const service = await freshService('win32');
+    await registeredHandlers.get('notification:mark-session-attention')!({}, 'muted', 'done');
+
+    expect(service.hasSessionAttention('muted')).toBe(true);
+    expect(service.getAttentionCount()).toBe(0);
+    expect(flashFrame).not.toHaveBeenCalledWith(true);
+    expect(createWindowsBadgeIcon).not.toHaveBeenCalledWith(1);
+
+    service.clearSessionAttention('muted');
+    expect(service.hasSessionAttention('muted')).toBe(false);
   });
 
   it('Windows flashes taskbar while sessions need attention and stops after clear', async () => {

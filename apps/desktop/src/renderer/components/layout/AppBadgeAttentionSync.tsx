@@ -8,7 +8,7 @@ import { usePublishedAutomationScheduleSessionIndex } from '@/features/cc-agent/
 import { useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
 import { useAgentIslandActivityMap } from '@/state/agentIslandActivity';
 import { createLogger } from '@/lib/logger';
-import { countAppAttention } from '@/features/cc-agent/lib/appAttentionCount';
+import { countAppAttentionBySurface } from '@/features/cc-agent/lib/appAttentionCount';
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSessionDisplayRunningState } from '@/features/cc-agent/hooks/useSessionDisplayRunningState';
@@ -105,7 +105,7 @@ export function AppBadgeAttentionSync() {
     runningSessionIds,
   );
   // 远程会话只提供目录 ID 做去重，不计入角标（见 countAppAttention）。
-  const count = countAppAttention({
+  const counts = countAppAttentionBySurface({
     sessions: allSessions,
     localSchedules,
     attentionKinds,
@@ -113,9 +113,11 @@ export function AppBadgeAttentionSync() {
     runningSessionIds: displayRunningSessionIds,
     orcaLeadWorkerAttention,
   });
+  const { navigation: navigationCount } = counts;
+  const badgeTaskCount = platform === 'win32' ? counts.windowsTaskbar : navigationCount;
   useEffect(() => {
-    publishNavigationAttention({ tasks: count, teammates });
-  }, [count, teammates, owner]);
+    publishNavigationAttention({ tasks: navigationCount, teammates });
+  }, [navigationCount, teammates, owner]);
   useEffect(() => {
     // 历史桶(includeArchived:'all')只用于补齐目录 ID 做去重，它的加载/失败不影响
     // 本桶的计数；用它 gate 整次推送会让角标永久停在旧值上(投影响应一次永不再发)。
@@ -125,7 +127,7 @@ export function AppBadgeAttentionSync() {
       usesTaskbarAttention ? groups.map(group => [group.id, group.notificationMode]) : [],
     );
     const unreadBadgeGroupIds = new Set(unreadAttentionGroups.map(group => group.id));
-    const nonGroupCount = count + unreadLocalBots;
+    const nonGroupCount = badgeTaskCount + unreadLocalBots;
     const badgeCount = nonGroupCount + unreadBadgeGroupIds.size;
     // Batch refreshes can restore previously suppressed unread and remove old attention while new unread arrives.
     const windowsHasNewAttention = usesTaskbarAttention && previous
@@ -150,6 +152,6 @@ export function AppBadgeAttentionSync() {
         log.warn('failed to update app attention count', err);
       });
     // 卸载/切路由不是已读，不清图标；下次挂载会重新提交完整投影。
-  }, [count, unreadLocalBots, groups, unreadAttentionGroups, usesTaskbarAttention, isLoading, error, catalogSessionIds, owner]);
+  }, [badgeTaskCount, unreadLocalBots, groups, unreadAttentionGroups, usesTaskbarAttention, isLoading, error, catalogSessionIds, owner]);
   return null;
 }

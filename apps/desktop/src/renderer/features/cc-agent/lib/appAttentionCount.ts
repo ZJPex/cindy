@@ -35,7 +35,15 @@ export interface AppAttentionCountInput {
  * 本地 learn 会话不在例外里：awaiting-review 是本机必须处理的审查。
  */
 export function countAppAttention(input: AppAttentionCountInput): number {
+  return countAppAttentionBySurface(input).navigation;
+}
+
+export function countAppAttentionBySurface(input: AppAttentionCountInput): {
+  navigation: number;
+  windowsTaskbar: number;
+} {
   const attentionIds = new Set<string>();
+  const windowsTaskbarIds = new Set<string>();
   for (const session of input.sessions) {
     if (
       session.status !== 'active' ||
@@ -70,7 +78,10 @@ export function countAppAttention(input: AppAttentionCountInput): number {
     }
     if (status === 'done' || status === 'awaiting' || status === 'error') {
       attentionIds.add(session.id);
+      if (status !== 'done' || session.notificationsMuted !== true) {
+        windowsTaskbarIds.add(session.id);
+      }
     }
   }
-  return attentionIds.size;
+  return { navigation: attentionIds.size, windowsTaskbar: windowsTaskbarIds.size };
 }

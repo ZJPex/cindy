@@ -80,6 +80,16 @@ describe('shared session event notifications', () => {
     vi.restoreAllMocks();
   });
 
+  it('sends Windows completion through the typed event without an untyped attention mark', () => {
+    Object.assign(window.electronAPI, { platform: 'win32' });
+    sendSessionEventNotification('session-1', 'Task', 'done');
+
+    expect(markAttention).not.toHaveBeenCalled();
+    expect(showSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'session-1', kind: 'done',
+    }));
+  });
+
   it('uses the same desktop, Feishu and mobile channel gates for every sidebar', () => {
     gates.feishu = true;
 

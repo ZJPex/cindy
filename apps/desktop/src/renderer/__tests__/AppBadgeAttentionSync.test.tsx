@@ -5,7 +5,7 @@ import type { AgentIslandCompanionChatRead, AgentIslandCompanionChatsInput } fro
 import type { DataOwnerPushStamp } from '../../shared/dataOwnerPush';
 
 const state = vi.hoisted(() => ({
-  sessions: ['a', 'b', 'c'].map((id) => ({ id, status: 'active' })) as { id: string; status: string; source?: string }[],
+  sessions: ['a', 'b', 'c'].map((id) => ({ id, status: 'active' })) as { id: string; status: string; source?: string; notificationsMuted?: boolean }[],
   history: null as { id: string; status: string; source?: string }[] | null,
   remoteSessions: [] as { id: string; status: string; source?: string; deviceLinkDeviceId?: string }[],
   attention: new Map<string, string>([
@@ -523,4 +523,19 @@ it.each(['win32', 'linux'] as const)('requests a %s taskbar flash for a new unre
     count: 5,
     windowsHasNewAttention: true,
   }));
+});
+
+it('retains navigation attention when a muted completion stays out of the Windows taskbar', () => {
+  vi.stubGlobal('electronAPI', { platform: 'win32', notificationSetAppAttentionCount: state.publish });
+  state.sessions = [{ id: 'a', status: 'active', notificationsMuted: true }];
+  state.attention = new Map();
+  const view = render(<AppBadgeAttentionSync />);
+  const navigation = renderHook(useNavigationAttention);
+  state.publish.mockClear();
+
+  state.attention = new Map([['a', 'done']]);
+  view.rerender(<AppBadgeAttentionSync />);
+
+  expect(state.publish).not.toHaveBeenCalled();
+  expect(navigation.result.current.tasks).toBe(1);
 });
