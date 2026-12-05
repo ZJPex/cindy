@@ -80,6 +80,21 @@ describe('shared session event notifications', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])('sends Windows completion only through the typed event when focused=%s', (focused) => {
+    Object.assign(window.electronAPI, { platform: 'win32' });
+    vi.mocked(document.hasFocus).mockReturnValue(focused);
+    sendSessionEventNotification('session-1', 'Task', 'done');
+
+    expect(markAttention).not.toHaveBeenCalled();
+    if (focused) {
+      expect(showSessionEvent).not.toHaveBeenCalled();
+    } else {
+      expect(showSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
+        sessionId: 'session-1', kind: 'done',
+      }));
+    }
+  });
+
   it('uses the same desktop, Feishu and mobile channel gates for every sidebar', () => {
     gates.feishu = true;
 

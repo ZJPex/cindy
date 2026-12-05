@@ -670,13 +670,20 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       const safeTitle = title.trim() || sessionId.slice(0, 8);
       const wantDesktop = (channels?.desktop ?? true) && deps.isTaskAlertShownElsewhere?.(kind) !== true;
       const wantFeishu = channels?.feishu === true;
-      if (markAttention) markSessionNeedsAttention(sessionId);
-      // 「消息免打扰」任务不再走任何外向提醒通道（系统 toast / 灵动岛 / 手机 / 飞书）；
-      // 未读与角标已在上一行照常记账，任务内的提醒不受影响。静音标记属于本机那行任务，
+      const isMuted = markAttention && isSessionNotificationsMutedSync(sessionId);
+      if (markAttention) {
+        if (kind === 'done' && process.platform === 'win32') {
+          markSessionNeedsAttention(sessionId, 'done');
+        } else {
+          markSessionNeedsAttention(sessionId);
+        }
+      }
+      // 「消息免打扰」任务不再走任何外向提醒通道（系统 toast / 灵动岛 / 手机 / 飞书）。
+      // 静音标记属于本机那行任务，
       // 其它设备的任务（markAttention === false）可能与本机有同 id 的无关任务行，不查。
       // main 没有远端任务的权威映射（device-link 镜像在 renderer），这一位仍由 renderer 报，
       // 来源边界靠上面那道 assertTrustedAppRendererEvent。
-      if (markAttention && isSessionNotificationsMutedSync(sessionId)) return;
+      if (isMuted) return;
 
       const interactionDelivery = kind === 'needs-reply' && wantDesktop
         ? trackInteractionNotification(sessionId, payload.remoteDeviceId) : undefined;

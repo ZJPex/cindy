@@ -4752,8 +4752,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   menubarSetDeviceIconPrefs: (
     prefs: import('../shared/menubarDeviceIcons').MenubarDeviceIconPrefs,
   ): Promise<void> => ipcRenderer.invoke(MENUBAR_DEVICE_ICON_PREFS_CHANNEL, prefs),
-  notificationMarkSessionAttention: (sessionId: string): Promise<void> =>
-    ipcRenderer.invoke('notification:mark-session-attention', sessionId),
+  notificationMarkSessionAttention: (sessionId: string, kind?: 'done'): Promise<void> =>
+    ipcRenderer.invoke('notification:mark-session-attention', sessionId, kind),
   // intent:'explicit' = 用户真实看到了内容(报错 banner 聚焦驻留 / 全部标为已读等);
   // 省略或 'passive' = 导航 / 聚焦类被动信号,main 侧对未读 error 免疫(fail-safe 默认)。
   notificationClearSessionAttention: (

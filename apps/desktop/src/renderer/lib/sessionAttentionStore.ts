@@ -87,11 +87,14 @@ function emit(): void {
   for (const l of listeners) l();
 }
 
-function markSystemAttention(sessionId: string): void {
+function markSystemAttention(sessionId: string, kind: AttentionKind): void {
   if (typeof window === 'undefined') return;
   const mark = window.electronAPI?.notificationMarkSessionAttention;
   if (!mark) return;
-  void mark(sessionId).catch(() => undefined);
+  const result = kind === 'done' && window.electronAPI.platform === 'win32'
+    ? mark(sessionId, 'done')
+    : mark(sessionId);
+  void result.catch(() => undefined);
 }
 
 // —— 远程回执的「真实展示 + 同步新鲜度」门槛 ——
@@ -509,7 +512,7 @@ export function addSessionAttention(sessionId: string, kind: AttentionKind = 'do
   if (attentionMap.get(sessionId) === kind) return;
   attentionMap.set(sessionId, kind);
   emit();
-  markSystemAttention(sessionId);
+  markSystemAttention(sessionId, kind);
 }
 
 /**

@@ -8,7 +8,7 @@ import { usePublishedAutomationScheduleSessionIndex } from '@/features/cc-agent/
 import { useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
 import { useAgentIslandActivityMap } from '@/state/agentIslandActivity';
 import { createLogger } from '@/lib/logger';
-import { countAppAttention } from '@/features/cc-agent/lib/appAttentionCount';
+import { countAppAttentionBySurface, type WindowsTaskbarAttention } from '@/features/cc-agent/lib/appAttentionCount';
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSessionDisplayRunningState } from '@/features/cc-agent/hooks/useSessionDisplayRunningState';
@@ -72,7 +72,11 @@ export function AppBadgeAttentionSync() {
     groupNotificationModes: Map<string, ChatGroupNotificationMode | undefined>;
     unreadBadgeGroupIds: Set<string>;
     nonGroupCount: number;
+    unreadLocalBots: number;
+    windowsTaskAttention: ReadonlyMap<string, WindowsTaskbarAttention>;
   } | null>(null);
+  // Renders that only update observed state must not replace an in-flight send.
+  const activeBadgePublication = useRef<object | null>(null);
   const { sessions, isLoading, error } = useCCSessions({ includeArchived: 'active' });
   // all 桶保留已归档目录 ID 用于通知去重；不能让它的历史上限挤掉 active 桶。
   const history = useCCSessions({ includeArchived: 'all' });
@@ -105,17 +109,21 @@ export function AppBadgeAttentionSync() {
     runningSessionIds,
   );
   // 远程会话只提供目录 ID 做去重，不计入角标（见 countAppAttention）。
-  const count = countAppAttention({
-    sessions: allSessions,
-    localSchedules,
-    attentionKinds,
-    localActivities,
-    runningSessionIds: displayRunningSessionIds,
-    orcaLeadWorkerAttention,
-  });
+  const { navigation: navigationCount, windowsTaskbar, windowsTaskAttention } = useMemo(
+    () => countAppAttentionBySurface({
+      sessions: allSessions,
+      localSchedules,
+      attentionKinds,
+      localActivities,
+      runningSessionIds: displayRunningSessionIds,
+      orcaLeadWorkerAttention,
+    }),
+    [allSessions, localSchedules, attentionKinds, localActivities, displayRunningSessionIds, orcaLeadWorkerAttention],
+  );
+  const badgeTaskCount = platform === 'win32' ? windowsTaskbar : navigationCount;
   useEffect(() => {
-    publishNavigationAttention({ tasks: count, teammates });
-  }, [count, teammates, owner]);
+    publishNavigationAttention({ tasks: navigationCount, teammates });
+  }, [navigationCount, teammates, owner]);
   useEffect(() => {
     // 历史桶(includeArchived:'all')只用于补齐目录 ID 做去重，它的加载/失败不影响
     // 本桶的计数；用它 gate 整次推送会让角标永久停在旧值上(投影响应一次永不再发)。
@@ -125,18 +133,36 @@ export function AppBadgeAttentionSync() {
       usesTaskbarAttention ? groups.map(group => [group.id, group.notificationMode]) : [],
     );
     const unreadBadgeGroupIds = new Set(unreadAttentionGroups.map(group => group.id));
-    const nonGroupCount = count + unreadLocalBots;
+    const nonGroupCount = badgeTaskCount + unreadLocalBots;
     const badgeCount = nonGroupCount + unreadBadgeGroupIds.size;
-    // Batch refreshes can restore previously suppressed unread and remove old attention while new unread arrives.
+    let hasNewNonGroupAttention = previous !== null && nonGroupCount > previous.nonGroupCount;
+    if (platform === 'win32' && previous) {
+      // Count can stay flat when one task is read as another completes. Unmuting
+      // an already-finished task restores its badge without replaying its flash.
+      hasNewNonGroupAttention = unreadLocalBots > previous.unreadLocalBots;
+      for (const [id, kind] of windowsTaskAttention) {
+        const priorKind = previous.windowsTaskAttention.get(id);
+        if (kind !== 'muted-done' && (
+          priorKind === undefined || (priorKind === 'muted-done' && kind !== 'done')
+        )) {
+          hasNewNonGroupAttention = true;
+          break;
+        }
+      }
+    }
     const windowsHasNewAttention = usesTaskbarAttention && previous
-      ? nonGroupCount > previous.nonGroupCount || unreadAttentionGroups.some(
+      ? hasNewNonGroupAttention || unreadAttentionGroups.some(
           group => !previous.unreadBadgeGroupIds.has(group.id)
             && !isRelaxedNotificationRestore(group, previous.groupNotificationModes),
         )
       : undefined;
-    const next = { owner, count: badgeCount, sessionIds: catalogSessionIds, groupNotificationModes, unreadBadgeGroupIds, nonGroupCount };
+    const next = {
+      owner, count: badgeCount, sessionIds: catalogSessionIds, groupNotificationModes,
+      unreadBadgeGroupIds, nonGroupCount, unreadLocalBots, windowsTaskAttention,
+    };
     previousBadge.current = next;
     if (previous?.count === badgeCount && previous.sessionIds === catalogSessionIds && !windowsHasNewAttention) return;
+    activeBadgePublication.current = next;
     void window.electronAPI
       .notificationSetAppAttentionCount({
         count: badgeCount,
@@ -146,10 +172,16 @@ export function AppBadgeAttentionSync() {
         ...(windowsHasNewAttention !== undefined ? { windowsHasNewAttention } : {}),
       })
       .catch((err: unknown) => {
-        if (previousBadge.current === next) previousBadge.current = previous;
+        if (activeBadgePublication.current === next && previousBadge.current?.owner === owner) {
+          activeBadgePublication.current = null;
+          previousBadge.current = previous;
+        }
         log.warn('failed to update app attention count', err);
       });
     // 卸载/切路由不是已读，不清图标；下次挂载会重新提交完整投影。
-  }, [count, unreadLocalBots, groups, unreadAttentionGroups, usesTaskbarAttention, isLoading, error, catalogSessionIds, owner]);
+  }, [
+    badgeTaskCount, unreadLocalBots, groups, unreadAttentionGroups, usesTaskbarAttention,
+    isLoading, error, catalogSessionIds, owner, platform, windowsTaskAttention,
+  ]);
   return null;
 }
