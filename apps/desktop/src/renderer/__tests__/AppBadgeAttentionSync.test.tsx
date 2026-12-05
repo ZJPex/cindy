@@ -591,3 +591,26 @@ it('restores the Windows count on unmute and flashes for the next completion', (
   view.rerender(<AppBadgeAttentionSync />);
   expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1, windowsHasNewAttention: true }));
 });
+
+it.each([
+  ['awaiting', 'a permission approval or a question'],
+  ['error', 'a failure'],
+] as const)('restores Windows taskbar attention from %s when a muted task has %s', (kind) => {
+  vi.stubGlobal('electronAPI', { platform: 'win32', notificationSetAppAttentionCount: state.publish });
+  state.sessions = [{ id: 'a', status: 'active', notificationsMuted: true }];
+  state.attention = new Map([['a', 'done']]);
+  const view = render(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 0 }));
+
+  state.attention = new Map([['a', kind]]);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    count: 1, windowsHasNewAttention: true,
+  }));
+
+  state.attention = new Map();
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    count: 0, windowsHasNewAttention: false,
+  }));
+});

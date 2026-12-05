@@ -387,6 +387,19 @@ describe('appBadgeService', () => {
     expect(service.hasSessionAttention('muted')).toBe(false);
   });
 
+
+  it('restores a Windows fallback alert when a muted completion is followed by actionable attention', async () => {
+    const service = await freshService('win32');
+    const mark = registeredHandlers.get('notification:mark-session-attention')!;
+    await mark({}, 'muted', 'done');
+    await mark({}, 'muted');
+
+    expect(service.hasSessionAttention('muted')).toBe(true);
+    expect(service.getAttentionCount()).toBe(1);
+    expect(flashFrame).toHaveBeenCalledExactlyOnceWith(true);
+    expect(createWindowsBadgeIcon).toHaveBeenLastCalledWith(1);
+  });
+
   it('Windows flashes taskbar while sessions need attention and stops after clear', async () => {
     const service = await freshService('win32');
 
