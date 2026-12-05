@@ -539,3 +539,55 @@ it('retains navigation attention when a muted completion stays out of the Window
   expect(state.publish).not.toHaveBeenCalled();
   expect(navigation.result.current.tasks).toBe(1);
 });
+
+it('flashes only for the new eligible Windows task when an existing reminder clears in the same refresh', () => {
+  vi.stubGlobal('electronAPI', { platform: 'win32', notificationSetAppAttentionCount: state.publish });
+  state.sessions = [
+    { id: 'muted', status: 'active', notificationsMuted: true },
+    { id: 'old', status: 'active' },
+    { id: 'other', status: 'active' },
+    { id: 'new', status: 'active' },
+  ];
+  state.attention = new Map([['old', 'done'], ['other', 'awaiting']]);
+  const view = render(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 2 }));
+  state.publish.mockClear();
+
+  state.attention = new Map([...state.attention, ['muted', 'done']]);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).not.toHaveBeenCalled();
+
+  state.attention = new Map([['muted', 'done'], ['other', 'awaiting'], ['new', 'done']]);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 2, windowsHasNewAttention: true }));
+  expect(state.publish).toHaveBeenCalledTimes(1);
+
+  // The same unread tasks from a refreshed snapshot are not new alerts.
+  state.attention = new Map(state.attention);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenCalledTimes(1);
+
+  state.attention = new Map([['muted', 'done'], ['other', 'awaiting']]);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1, windowsHasNewAttention: false }));
+});
+
+it('restores the Windows count on unmute and flashes for the next completion', () => {
+  vi.stubGlobal('electronAPI', { platform: 'win32', notificationSetAppAttentionCount: state.publish });
+  state.sessions = [{ id: 'task', status: 'active', notificationsMuted: true }];
+  state.attention = new Map([['task', 'done']]);
+  const view = render(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 0 }));
+
+  state.sessions = [{ id: 'task', status: 'active', notificationsMuted: false }];
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1, windowsHasNewAttention: false }));
+
+  state.attention = new Map();
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 0, windowsHasNewAttention: false }));
+
+  state.attention = new Map([['task', 'done']]);
+  view.rerender(<AppBadgeAttentionSync />);
+  expect(state.publish).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1, windowsHasNewAttention: true }));
+});
