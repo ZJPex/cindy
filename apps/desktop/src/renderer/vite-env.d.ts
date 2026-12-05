@@ -3473,7 +3473,7 @@ interface ElectronAPI {
     prefs: import('../shared/menubarDeviceIcons').MenubarDeviceIconPrefs,
   ) => Promise<void>;
   /** 将对应 session 标记为需要关注，同步灵动岛状态。 */
-  notificationMarkSessionAttention: (sessionId: string) => Promise<void>;
+  notificationMarkSessionAttention: (sessionId: string, kind?: 'done') => Promise<void>;
   /** 用户查看或处置对应 session 后，同步逐任务已读回执。 */
   notificationClearSessionAttention: (
     sessionId: string,
